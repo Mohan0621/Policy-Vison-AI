@@ -17,25 +17,31 @@ class Settings(BaseSettings):
     SESSION_BACKEND: str = "memory"  # "memory" or "redis"
     REDIS_URL: str = "redis://localhost:6379/0"
     LLM_BACKEND: str = os.getenv("LLM_BACKEND", "groq")  # "groq", "heuristic", "llama_cpp", "transformers"
-    IMAGE_BACKEND: str = "canvas"  # "canvas", "flux", "hf_api", "sdxl", "sdxl_turbo"
+    IMAGE_BACKEND: str = "canvas"  # "canvas", "gemini", or "cloudflare"
     ENABLE_OCR: bool = False
+    
+    # Google Gemini Nano Banana Image Configs
+    GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
+    GEMINI_IMAGE_MODEL: str = os.getenv("GEMINI_IMAGE_MODEL", "gemini-nano-banana-2.1")
+    GEMINI_IMAGE_FALLBACK_MODELS: list[str] = [
+        "gemini-3.1-flash-image-preview",
+        "gemini-2.5-flash-image",
+    ]
     
     # Groq API Configs
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
-    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     
-    # Hugging Face API Configs
-    HF_API_TOKEN: str = os.getenv("HF_API_TOKEN", "")
-    HF_IMAGE_MODEL: str = os.getenv("HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell")
-    
-    # Cloudflare Workers AI Configs (10,000 free Neurons/day for FLUX.1-schnell)
+    # Cloudflare Workers AI Configs (FLUX.2 [dev] primary + Llama 3.3 70B & Llama 4 Scout)
     CF_ACCOUNT_ID: str = os.getenv("CF_ACCOUNT_ID", "")
     CF_API_TOKEN: str = os.getenv("CF_API_TOKEN", "")
-    CF_IMAGE_MODEL: str = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-1-schnell")
-    
-    # OpenRouter Configs (Free flux.2-flex:free endpoint)
-    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
-    OPENROUTER_IMAGE_MODEL: str = os.getenv("OPENROUTER_IMAGE_MODEL", "black-forest-labs/flux.2-flex:free")
+    CF_IMAGE_MODEL: str = os.getenv("CF_IMAGE_MODEL", "@cf/black-forest-labs/flux-2-dev")
+    CF_IMAGE_FALLBACK_MODELS: list[str] = [
+        "@cf/black-forest-labs/flux-2-klein-9b",
+        "@cf/leonardo/lucid-origin",
+    ]
+    CF_PLANNER_MODEL: str = os.getenv("CF_PLANNER_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+    CF_VISION_MODEL: str = os.getenv("CF_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct")
     
     # Model configs
     EMBEDDING_MODEL: str = "BAAI/bge-m3"
@@ -52,8 +58,8 @@ class Settings(BaseSettings):
     LLM_EXTRACTION_TIMEOUT_SEC: int = 120
     LLM_SIMPLIFY_TIMEOUT_SEC: int = 15
     LLM_TRANSLATION_TIMEOUT_SEC: int = 20
-    LLM_QA_TIMEOUT_SEC: int = 10
-    IMAGE_GEN_TIMEOUT_SEC: int = 90
+    LLM_QA_TIMEOUT_SEC: int = 25
+    IMAGE_GEN_TIMEOUT_SEC: int = 120
     ZIP_EXPORT_TIMEOUT_SEC: int = 30
     
     SESSION_INACTIVITY_HOURS: int = 4

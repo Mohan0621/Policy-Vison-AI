@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import {
   AlertTriangle, ArrowRight, RefreshCw, CheckCircle2,
-  Download, Sparkles, ShieldCheck, GitCommit, BookOpen
+  Download, Sparkles, ShieldCheck, GitCommit, BookOpen,
+  ChevronLeft, ChevronRight, Layers
 } from 'lucide-react';
 import { apiClient, IndianLanguage, SimplifiedExplanation, SourceCitation, VisualStyle } from '../api/client';
 import { PolicyMetricsRibbon } from '../components/studio/PolicyMetricsRibbon';
@@ -30,7 +31,8 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
   const [activeVisualTab, setActiveVisualTab] = useState<'coverage' | 'claims'>('coverage');
   const [activeInspectorTab, setActiveInspectorTab] = useState<InspectorTab>('summary');
   const [explanation, setExplanation] = useState<SimplifiedExplanation | null>(null);
-  const [visuals, setVisuals] = useState<Array<{ image_id: string; type: string; citations: SourceCitation[] }>>([]);
+  const [visuals, setVisuals] = useState<Array<{ image_id: string; type: string; variant_id?: string; variant_label?: string; citations: SourceCitation[] }>>([]);
+  const [selectedVisualId, setSelectedVisualId] = useState<string | null>(null);
   const [documentName, setDocumentName] = useState<string>('Policy Document');
   const [isRegenerating, setIsRegenerating] = useState(false);
   const [selectedStyle, setSelectedStyle] = useState<VisualStyle>(currentStyle);
@@ -85,7 +87,10 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
   }, []);
 
   const matchingVisuals = visuals.filter((v) => v.type === activeVisualTab);
-  const activeVisual = matchingVisuals.length > 0 ? matchingVisuals[matchingVisuals.length - 1] : null;
+  const activeVisual =
+    matchingVisuals.find((v) => v.image_id === selectedVisualId) ||
+    (matchingVisuals.length > 0 ? matchingVisuals[matchingVisuals.length - 1] : null);
+  const activeVariantIdx = activeVisual ? matchingVisuals.findIndex((v) => v.image_id === activeVisual.image_id) : -1;
 
   // Poll for visual completion if currently missing
   useEffect(() => {
@@ -97,13 +102,13 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
     }
   }, [activeVisual, activeVisualTab]);
 
-  const handleRegenerateSpecific = async (targetType: 'coverage' | 'claims') => {
+  const handleRegenerateSpecific = async (targetType: 'coverage' | 'claims', variantsCount: number = 1) => {
     setIsRegenerating(true);
     setErrorMsg(null);
     try {
       const apiCall = targetType === 'coverage'
-        ? apiClient.generate.coverageVisual(selectedStyle, currentLanguage)
-        : apiClient.generate.claimsVisual(selectedStyle, currentLanguage);
+        ? apiClient.generate.coverageVisual(selectedStyle, currentLanguage, variantsCount)
+        : apiClient.generate.claimsVisual(selectedStyle, currentLanguage, variantsCount);
 
       const res = await apiCall;
       if (res.success && res.data) {
@@ -118,13 +123,16 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
             setPartialFailureNotice(null);
             setMissingVisualType(null);
             setImageError(false);
+            if (st.data.result?.image_id) {
+              setSelectedVisualId(st.data.result.image_id);
+            }
             fetchSessionData();
-          } else if (attempts > 30 || st.data?.status === 'failed') {
+          } else if (attempts > 90 || st.data?.status === 'failed') {
             clearInterval(poll);
             setIsRegenerating(false);
             setErrorMsg(`Regeneration for ${targetType} visual failed. Retaining previous visual.`);
           }
-        }, 1000);
+        }, 1200);
       } else {
         setErrorMsg(res.error?.message || 'Failed to start visual generation.');
         setIsRegenerating(false);
@@ -307,9 +315,20 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
                 </button>
               </div>
 
-              <span className="text-[11px] font-semibold text-[#71717A] bg-[#F6F6F6] border border-[#E5E7EB] px-2.5 py-1 rounded-full">
-                1024 × 1024 PX • 150 DPI
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleRegenerateSpecific(activeVisualTab, 3)}
+                  disabled={isRegenerating}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#000000] hover:bg-[#27272A] text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-40 shadow-2xs"
+                  title="Generate 3 structural variants in parallel (Executive Bento, Minimalist Comparison, 3D Isometric Poster)"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Generate 3 Variants</span>
+                </button>
+                <span className="text-[11px] font-semibold text-[#71717A] bg-[#F6F6F6] border border-[#E5E7EB] px-2.5 py-1 rounded-full">
+                  1024 × 1024 PX • 150 DPI
+                </span>
+              </div>
             </div>
 
             {/* Component 2: Interactive Canvas Toolbar */}
@@ -337,6 +356,32 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
             <div
               className="relative aspect-square w-full bg-[#FAFAFA] rounded-2xl overflow-hidden flex items-center justify-center border border-[#E5E7EB] shadow-inner"
             >
+              {matchingVisuals.length > 1 && !isRegenerating && !isCompareMode && (
+                <>
+                  <button
+                    onClick={() => {
+                      const prevIdx = (activeVariantIdx - 1 + matchingVisuals.length) % matchingVisuals.length;
+                      setSelectedVisualId(matchingVisuals[prevIdx].image_id);
+                      setImageError(false);
+                    }}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#E5E7EB] shadow-md flex items-center justify-center text-[#09090B] cursor-pointer"
+                    title="Previous variant"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      const nextIdx = (activeVariantIdx + 1) % matchingVisuals.length;
+                      setSelectedVisualId(matchingVisuals[nextIdx].image_id);
+                      setImageError(false);
+                    }}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-white/90 hover:bg-white border border-[#E5E7EB] shadow-md flex items-center justify-center text-[#09090B] cursor-pointer"
+                    title="Next variant"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </>
+              )}
               {isCompareMode ? (
                 <div className="w-full h-full p-4 overflow-y-auto">
                   <PolicyDiffSlider />
@@ -377,6 +422,56 @@ export const ViewerPage: React.FC<ViewerPageProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Horizontal Variant Switcher & Generation History Strip */}
+            {matchingVisuals.length > 0 && (
+              <div className="pt-1 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-[#71717A] font-medium px-0.5">
+                  <span>
+                    Variants &amp; History ({matchingVisuals.length})
+                    {activeVisual?.variant_label ? ` • ${activeVisual.variant_label}` : ''}
+                  </span>
+                  {matchingVisuals.length > 1 && (
+                    <span>
+                      {activeVariantIdx + 1} / {matchingVisuals.length}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
+                  {matchingVisuals.map((v, idx) => {
+                    const isSelected = activeVisual?.image_id === v.image_id;
+                    return (
+                      <button
+                        key={v.image_id}
+                        onClick={() => {
+                          setSelectedVisualId(v.image_id);
+                          setImageError(false);
+                        }}
+                        className={`group shrink-0 flex items-center gap-2 p-1.5 pr-3 rounded-xl border transition-all cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#EFF6FF] border-[#1B98F2] shadow-2xs'
+                            : 'bg-[#FAFAFA] border-[#E5E7EB] hover:border-[#CBD5E1]'
+                        }`}
+                      >
+                        <img
+                          src={apiClient.export.getImageUrl(v.image_id)}
+                          alt={v.variant_label || `Variant ${idx + 1}`}
+                          className="w-11 h-11 rounded-lg object-cover border border-black/[0.06]"
+                        />
+                        <div className="text-left">
+                          <div className={`text-[11px] font-semibold ${isSelected ? 'text-[#09090B]' : 'text-[#52525B]'}`}>
+                            {v.variant_label || `Run #${idx + 1}`}
+                          </div>
+                          <div className="text-[10px] text-[#71717A]">
+                            Variant {idx + 1}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

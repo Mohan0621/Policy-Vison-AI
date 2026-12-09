@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Shield, Sparkles, Loader2, ArrowLeft, Lock, Mail, User, Building, CheckCircle2 } from 'lucide-react';
+import { Sparkles, Loader2, ArrowLeft, Lock, Mail, User, Building, CheckCircle2 } from 'lucide-react';
 import { apiClient, UserProfile } from '../api/client';
+import { BrandLogoMark, BrandWordmark } from '../components/BrandLogo';
 
 interface AuthPageProps {
   initialMode?: 'login' | 'register';
@@ -260,14 +261,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         {/* LEFT SIDE: Brand Showcase (Serko Light Editorial) */}
         <div className="flex-col justify-between hidden md:flex p-12 lg:p-14 bg-[#F8FAFC] border-r border-[#E5E7EB] relative overflow-hidden">
           <div className="flex items-center space-x-3">
-            <div className="flex items-center justify-center w-10 h-10 text-sm font-bold text-white shadow-sm rounded-full bg-[#000000]">
-              PV
+            <div className="flex items-center justify-center w-10 h-10 shadow-sm rounded-xl bg-[#000000] text-white">
+              <BrandLogoMark size={20} variant="light" />
             </div>
-            <div>
-              <span className="text-xl font-bold text-[#000000] tracking-tight">
-                PolicyVision<span className="text-[#1B98F2]">.ai</span>
-              </span>
-              <span className="ml-2 bg-[#C0F2B5] text-[#17510B] text-[10px] font-bold px-2 py-0.5 rounded-full">
+            <div className="flex items-center">
+              <BrandWordmark size="xl" />
+              <span className="ml-2.5 bg-[#C0F2B5] text-[#17510B] text-[10px] font-bold px-2 py-0.5 rounded-full">
                 IRDAI Ready
               </span>
             </div>
@@ -280,7 +279,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <div className="absolute border border-black/10 rounded-full inset-6 animate-[spin_20s_linear_infinite_reverse]" />
               <div className="absolute border border-dashed border-[#1B98F2]/30 rounded-full inset-12" />
               <div className="absolute flex items-center justify-center bg-white rounded-full shadow-[0_8px_24px_rgba(0,0,0,0.08)] inset-16 border border-[#E5E7EB]">
-                <Shield className="w-10 h-10 text-[#000000]" />
+                <BrandLogoMark size={36} variant="dark" />
               </div>
               <div className="absolute w-3.5 h-3.5 bg-[#1B98F2] rounded-full left-3 top-14 shadow-sm" />
               <div className="absolute w-3.5 h-3.5 bg-[#CF69E0] rounded-full right-3 top-28 shadow-sm" />

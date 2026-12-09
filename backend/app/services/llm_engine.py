@@ -101,7 +101,7 @@ class LLMEngine:
         if not api_key:
             return None
 
-        models_to_try = [settings.GROQ_MODEL, "qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+        models_to_try = [settings.GROQ_MODEL, "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
         seen = set()
         models = [m for m in models_to_try if m and not (m in seen or seen.add(m))]
 
@@ -113,7 +113,7 @@ class LLMEngine:
             payload = {
                 "model": model,
                 "messages": messages,
-                "max_tokens": max_tokens,
+                "max_tokens": max(max_tokens, 1024),
                 "temperature": temperature,
             }
             if json_mode:
@@ -128,7 +128,8 @@ class LLMEngine:
                 )
                 if resp.status_code == 200:
                     data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
+                    content = data["choices"][0]["message"]["content"] or ""
+                    content = re.sub(r"<think>.*?</think>", "", content, flags=re.DOTALL).strip()
                     if content:
                         return content
                 else:
@@ -621,6 +622,119 @@ class LLMEngine:
             fallback_language=None,
         )
 
+    def _format_structured_qa_fallback(
+        self,
+        question: str,
+        passages: List[RetrievedPassage],
+    ) -> str:
+        """
+        Synthesizes a clean, ChatGPT/Gemini-style structured Markdown response from
+        retrieved passages when cloud LLMs are unavailable or rate-limited.
+        """
+        q_tokens = {
+            w for w in re.findall(r"[a-zA-Z]{3,}", question.lower())
+            if w not in {"what", "how", "does", "this", "that", "with", "from", "the", "are", "for", "and", "policy", "under"}
+        }
+
+        # Split passages into clean individual clauses/sentences and rank by query relevance
+        candidates: List[Tuple[int, str, RetrievedPassage]] = []
+        seen_texts = set()
+        for p in passages[:4]:
+            # Clean raw markdown headers / UIN preamble noise
+            cleaned = re.sub(r"#+\s*", "", p.text)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            # Split on sentence boundaries or key policy labels
+            parts = re.split(r"(?<!Rs\.)(?<!No\.)(?<=[.!?])\s+|(?=\b(?:Plan Name|Primary Sum Insured|2X Instant|Room Rent|ICU|Pre-Hospitalization|Post-Hospitalization|Day Care|Road Ambulance|Air Ambulance|Ayush|Waiting Period|Co-payment|Cashless|Reimbursement)\b)", cleaned)
+            for part in parts:
+                s = part.strip(" -•|:")
+                if len(s) < 18 or s.lower().startswith("preamble & operative"):
+                    continue
+                norm = s.lower()[:80]
+                if norm in seen_texts:
+                    continue
+                seen_texts.add(norm)
+                s_low = s.lower()
+                overlap = sum(1 for tok in q_tokens if tok in s_low)
+                has_num = 1 if re.search(r"(?:₹|rs\.?|%|\d+\s*(?:days|months|years|hours|minutes|lakh))", s_low) else 0
+                candidates.append((overlap * 3 + has_num, s, p))
+
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        top_items = candidates[:5]
+
+        def _bold_metrics(txt: str) -> str:
+            return re.sub(
+                r"((?:₹|Rs\.?)\s*[\d,]+(?:\.\d+)?(?:\s*(?:Lakhs?|Crores?))?|\b\d+(?:\.\d+)?%|\b\d+\s*(?:Days?|Months?|Years?|Hours?|Minutes?)\b)",
+                r"**\1**",
+                txt,
+                flags=re.IGNORECASE,
+            )
+
+        if not top_items:
+            p0 = passages[0]
+            clean_p0 = re.sub(r"\s+", " ", re.sub(r"#+\s*", "", p0.text)).strip()[:320]
+            return (
+                f"### Policy Summary\n\n"
+                f"{_bold_metrics(clean_p0)}\n\n"
+                f"*Source: {p0.section_heading} (Page {p0.page_number})*"
+            )
+
+        lead_text = _bold_metrics(top_items[0][1])
+        bullets = "\n".join(
+            f"- {_bold_metrics(item[1])} *({item[2].section_heading}, p.{item[2].page_number})*"
+            for item in top_items[1:]
+        )
+        doc_name = passages[0].document_name
+        lines = [
+            f"Here are the key details from **{doc_name}**:",
+            "",
+            f"### Key Answer",
+            lead_text,
+        ]
+        if bullets:
+            lines.extend(["", "### Additional Policy Details", bullets])
+        return "\n".join(lines)
+
+    def _extract_followups(
+        self,
+        raw_text: str,
+        question: str,
+        passages: List[RetrievedPassage],
+    ) -> Tuple[str, List[str]]:
+        """Extracts LLM-generated follow-up questions or synthesizes grounded fallbacks."""
+        clean_answer = raw_text.strip()
+        followups: List[str] = []
+
+        if "---FOLLOWUPS---" in raw_text:
+            body, tail = raw_text.split("---FOLLOWUPS---", 1)
+            clean_answer = body.strip()
+            for line in tail.splitlines():
+                item = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"').strip("'")
+                if len(item) >= 8 and item.endswith("?"):
+                    followups.append(item)
+                elif len(item) >= 8:
+                    followups.append(item.rstrip(".") + "?")
+                if len(followups) >= 3:
+                    break
+
+        if not followups:
+            corpus = " ".join(p.text.lower() for p in passages[:4])
+            q_low = question.lower()
+            candidates = [
+                ("waiting period", "What are the waiting periods for pre-existing diseases?"),
+                ("cashless", "How does the cashless hospitalization claim process work?"),
+                ("room rent", "Are there any room rent or ICU sub-limits?"),
+                ("copay", "Is there any mandatory co-payment or deductible?"),
+                ("restoration", "How does the sum insured restoration benefit work?"),
+                ("exclusion", "What treatments or items are excluded under this policy?"),
+            ]
+            for kw, q_text in candidates:
+                if kw in corpus and kw not in q_low:
+                    followups.append(q_text)
+                if len(followups) >= 3:
+                    break
+
+        return clean_answer, followups[:3]
+
     def answer_question(
         self,
         question: str,
@@ -634,6 +748,7 @@ class LLMEngine:
                 is_visual_needed=False,
                 citations=[],
                 visual_rationale="No relevant passages found.",
+                follow_up_questions=[],
             )
 
         citations = [
@@ -654,36 +769,82 @@ class LLMEngine:
             "how much", "limit", "amount", "cost", "sum", "steps", "how to claim", "process", "compare", "difference", "percentage", "%", "₹", "rs"
         ]) or any(k in top_passage.lower() for k in ["step 1", "first,", "process", "flow", "limit:"])
 
-        answer_text = f"Based on {passages[0].document_name} ({passages[0].section_heading}): {top_passage.strip()}"
+        answer_text = self._format_structured_qa_fallback(question, passages)
 
-        # If Groq is available, generate an intelligent, grounded conversational answer
-        if (self.backend == "groq" or settings.GROQ_API_KEY) and passages:
+        # Build conversational ChatGPT/Gemini-style messages with history
+        context = "\n\n".join(
+            [f"[{p.document_name} | {p.section_heading} | p.{p.page_number}]: {p.text}" for p in passages[:5]]
+        )
+        llm_messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are PolicyVision AI, a helpful, clear, and conversational insurance assistant (like ChatGPT/Gemini). "
+                    "Answer the user's question using ONLY the provided policy passages. "
+                    "Format your answer cleanly using Markdown: start with a direct 1-2 sentence summary, "
+                    "use **bold** for key figures/limits/waiting periods, use concise bullet points for lists or steps, "
+                    "and cite the section/page inline (e.g. *(Clause 1.1, p. 1)*). "
+                    "If a detail isn't in the passages, say so clearly. "
+                    "At the very end, append a line `---FOLLOWUPS---` followed by exactly 3 short, specific follow-up questions "
+                    "the user could ask next based on the policy passages (one per line, no bullets or numbers)."
+                ),
+            }
+        ]
+        for msg in conversation_history[-6:]:
+            if msg.role in ("user", "assistant") and msg.content:
+                llm_messages.append({"role": msg.role, "content": msg.content[:600]})
+        llm_messages.append({
+            "role": "user",
+            "content": f"Policy Passages:\n{context}\n\nQuestion: {question}",
+        })
+
+        # 1. Try Groq if API key is configured
+        if settings.GROQ_API_KEY:
             try:
-                context = "\n\n".join([f"Passage {i+1} ({p.section_heading}): {p.text}" for i, p in enumerate(passages[:4])])
-                groq_answer = self._call_groq([
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are an expert insurance intelligence assistant for PolicyVision AI. "
-                            "Answer the user's question clearly, professionally, and concisely using only the provided policy passages. "
-                            "Explicitly cite the relevant section or clause where applicable."
-                        ),
-                    },
-                    {
-                        "role": "user",
-                        "content": f"Policy Passages:\n{context}\n\nUser Question: {question}\n\nAccurate Grounded Answer:",
-                    },
-                ], max_tokens=512)
+                groq_answer = self._call_groq(llm_messages, max_tokens=800, temperature=0.2)
                 if groq_answer and len(groq_answer.strip()) > 10:
-                    answer_text = groq_answer.strip()
+                    clean_text, followups = self._extract_followups(groq_answer, question, passages)
+                    return QAAnswer(
+                        text=clean_text,
+                        is_visual_needed=is_visual,
+                        citations=citations,
+                        visual_rationale="Answer includes quantifiable benefit or multi-step procedure" if is_visual else None,
+                        follow_up_questions=followups,
+                    )
             except Exception as e:
-                logger.warning("Groq QA answer generation failed (%s). Falling back to passage text.", str(e))
+                logger.warning("Groq QA answer generation failed (%s).", str(e))
 
+        # 2. Try Cloudflare Workers AI Llama 3.3 70B / fallback models
+        if settings.CF_ACCOUNT_ID and settings.CF_API_TOKEN:
+            import httpx
+            for cf_model in [settings.CF_PLANNER_MODEL, "@cf/meta/llama-3.1-8b-instruct"]:
+                try:
+                    cf_url = f"https://api.cloudflare.com/client/v4/accounts/{settings.CF_ACCOUNT_ID}/ai/run/{cf_model}"
+                    resp = httpx.post(
+                        cf_url,
+                        headers={"Authorization": f"Bearer {settings.CF_API_TOKEN}"},
+                        json={"messages": llm_messages, "max_tokens": 800, "temperature": 0.2},
+                        timeout=12.0,
+                    )
+                    if resp.status_code == 200:
+                        res = resp.json().get("result", {})
+                        cf_text = res.get("response") or (res.get("choices", [{}])[0].get("message", {}).get("content"))
+                        if cf_text and len(cf_text.strip()) > 10:
+                            answer_text = cf_text.strip()
+                            break
+                    elif resp.status_code == 429:
+                        logger.warning("Cloudflare QA rate-limited (429) on %s; using structured Markdown fallback.", cf_model)
+                        break
+                except Exception as e:
+                    logger.warning("Cloudflare QA answer generation failed (%s).", str(e))
+
+        clean_text, followups = self._extract_followups(answer_text, question, passages)
         return QAAnswer(
-            text=answer_text,
+            text=clean_text,
             is_visual_needed=is_visual,
             citations=citations,
             visual_rationale="Answer includes quantifiable benefit or multi-step procedure" if is_visual else None,
+            follow_up_questions=followups,
         )
 
     def extract_claim_steps(

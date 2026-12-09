@@ -71,9 +71,11 @@ class VLMQualityEvaluator:
         plan: VisualPlan,
         passages_summary: str,
     ) -> Optional[VLMQualityResult]:
-        """Calls Cloudflare Workers AI multimodal Llama-3.2-11b-vision-instruct."""
+        """Calls Cloudflare Workers AI multimodal vision model (Llama 4 Scout)."""
         if not (self.cf_account_id and self.cf_api_token):
             return None
+
+        vision_model = settings.CF_VISION_MODEL
 
         try:
             # Resize image to reasonable VLM context size (512x512)
@@ -83,7 +85,7 @@ class VLMQualityEvaluator:
             thumb.save(buf, format="JPEG", quality=85)
             b64_img = base64.b64encode(buf.getvalue()).decode("utf-8")
 
-            url = f"https://api.cloudflare.com/client/v4/accounts/{self.cf_account_id}/ai/run/@cf/meta/llama-3.2-11b-vision-instruct"
+            url = f"https://api.cloudflare.com/client/v4/accounts/{self.cf_account_id}/ai/run/{vision_model}"
             headers = {"Authorization": f"Bearer {self.cf_api_token}"}
 
             expected_title = plan.title
@@ -110,15 +112,27 @@ class VLMQualityEvaluator:
             )
 
             payload = {
-                "prompt": prompt,
-                "image": b64_img,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}},
+                        ],
+                    }
+                ],
                 "max_tokens": 512,
             }
 
             resp = httpx.post(url, headers=headers, json=payload, timeout=30.0)
             if resp.status_code == 200:
                 data = resp.json()
-                raw_text = data.get("result", {}).get("response", "")
+                res = data.get("result", {})
+                raw_text = (
+                    res.get("response")
+                    or (res.get("choices", [{}])[0].get("message", {}).get("content"))
+                    or ""
+                )
                 parsed = self._parse_vlm_json(raw_text)
                 if parsed:
                     scores = parsed.get("scores", {})
@@ -138,7 +152,7 @@ class VLMQualityEvaluator:
                         scores=scores,
                         critique=parsed.get("critique", "VLM quality assessment completed."),
                         correction_instructions=parsed.get("correction_instructions", []),
-                        model_used="@cf/meta/llama-3.2-11b-vision-instruct",
+                        model_used=vision_model,
                     )
         except Exception as e:
             logger.warning("VLM evaluation API call failed: %s", str(e))

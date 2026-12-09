@@ -1,9 +1,10 @@
 import React from 'react';
 import {
-  Shield, Sparkles, Layers, MessageSquare, Download,
+  Sparkles, Layers, MessageSquare, Download,
   Search, BookOpen, RefreshCw, FileText, Globe, X
 } from 'lucide-react';
 import { UserProfile } from '../api/client';
+import { BrandLogoMark, BrandWordmark } from './BrandLogo';
 
 export type StudioTab = 'upload' | 'viewer' | 'qa' | 'export';
 
@@ -84,18 +85,16 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           isMobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         }`}
       >
-        {/* 1. Brand Lockup */}
+        {/* 1. Brand Lockup (AgentOps Serko Emblem & Wordmark) */}
         <div className="flex items-center justify-between pb-4 px-1">
           <div
             onClick={onBackToWebsite}
             className="flex items-center space-x-2.5 cursor-pointer group"
           >
-            <div className="w-6 h-6 rounded-md bg-[#000000] text-white flex items-center justify-center font-bold text-xs group-hover:scale-105 transition-transform shadow-xs">
-              <Shield className="w-3.5 h-3.5 text-white fill-white" />
+            <div className="w-6 h-6 rounded-md bg-[#000000] text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
+              <BrandLogoMark size={14} variant="light" />
             </div>
-            <span className="font-semibold text-[15px] tracking-tight text-[#09090B]">
-              PolicyVision
-            </span>
+            <BrandWordmark size="md" />
           </div>
           <div className="flex items-center gap-1.5">
             <span className="text-[10px] font-mono font-medium text-[#71717A] bg-[#F4F4F5] border border-[#E4E4E7] px-1.5 py-0.5 rounded">

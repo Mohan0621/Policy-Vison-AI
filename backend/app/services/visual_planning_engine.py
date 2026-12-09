@@ -272,30 +272,8 @@ Generate JSON matching this exact structure:
             return None
 
     def _call_llm(self, system_prompt: str, user_prompt: str) -> Optional[str]:
-        """Attempts Cloudflare Workers AI Llama-3.1-8b-instruct or Groq."""
-        # 1. Cloudflare Workers AI
-        if self.cf_account_id and self.cf_api_token:
-            try:
-                url = f"https://api.cloudflare.com/client/v4/accounts/{self.cf_account_id}/ai/run/@cf/meta/llama-3.1-8b-instruct"
-                headers = {"Authorization": f"Bearer {self.cf_api_token}"}
-                payload = {
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "max_tokens": 1500,
-                }
-                resp = httpx.post(url, headers=headers, json=payload, timeout=25.0)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    res = data.get("result", {})
-                    content = res.get("response") or (res.get("choices", [{}])[0].get("message", {}).get("content"))
-                    if content:
-                        return content
-            except Exception as e:
-                logger.warning("Cloudflare LLM plan generation failed: %s", str(e))
-
-        # 2. Groq LLM API
+        """Attempts Groq LLM first (fast & preserves Cloudflare neurons), then Cloudflare Workers AI."""
+        # 1. Groq LLM API (Primary to save Cloudflare neurons)
         if self.groq_api_key:
             try:
                 headers = {
@@ -308,13 +286,41 @@ Generate JSON matching this exact structure:
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
+                    "max_tokens": 1500,
                     "temperature": 0.1,
                 }
                 resp = httpx.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=20.0)
                 if resp.status_code == 200:
-                    return resp.json()["choices"][0]["message"]["content"]
+                    content = (resp.json()["choices"][0]["message"]["content"] or "").strip()
+                    if content:
+                        return content
             except Exception as e:
                 logger.warning("Groq plan generation failed: %s", str(e))
+
+        # 2. Cloudflare Workers AI fallback
+        if self.cf_account_id and self.cf_api_token:
+            planner_models = [settings.CF_PLANNER_MODEL, "@cf/meta/llama-3.3-70b-instruct-fp8-fast"]
+            seen = set()
+            for model in [m for m in planner_models if m and not (m in seen or seen.add(m))]:
+                try:
+                    url = f"https://api.cloudflare.com/client/v4/accounts/{self.cf_account_id}/ai/run/{model}"
+                    headers = {"Authorization": f"Bearer {self.cf_api_token}"}
+                    payload = {
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "max_tokens": 1500,
+                    }
+                    resp = httpx.post(url, headers=headers, json=payload, timeout=25.0)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        res = data.get("result", {})
+                        content = res.get("response") or (res.get("choices", [{}])[0].get("message", {}).get("content"))
+                        if content:
+                            return content
+                except Exception as e:
+                    logger.warning("Cloudflare LLM (%s) plan generation failed: %s", model, str(e))
 
         return None
 

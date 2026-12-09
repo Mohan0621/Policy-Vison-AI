@@ -36,6 +36,7 @@ class ExplanationRequest(BaseModel):
 class VisualRequest(BaseModel):
     style: VisualStyle = VisualStyle.PROFESSIONAL_INFOGRAPHIC
     language: str = "en"
+    variants: int = Field(default=1, ge=1, le=3)
 
 @router.post("/explanation")
 async def generate_explanation(request: Request, body: ExplanationRequest):
@@ -158,25 +159,56 @@ async def generate_coverage_visual(request: Request, body: VisualRequest):
             )
             # Generate dynamic diffusion prompt from visual plan
             prompt = prompt_generator.generate_image_prompt(visual_plan)
-            
-            gen_img = image_generator.generate(prompt, session_id=session_id, visual_type="coverage")
-            
-            res_payload = {
-                "image_id": gen_img.image_id,
-                "image_url": f"/api/v1/export/image/{gen_img.image_id}",
-                "width": gen_img.width,
-                "height": gen_img.height,
-                "citations": [
-                    {"document_name": c.document_name, "page_number": c.page_number, "section_heading": c.section_heading, "passage_text": c.passage_text, "relevance_score": c.relevance_score}
-                    for c in prompt.source_citations
-                ],
-            }
+            citations_payload = [
+                {"document_name": c.document_name, "page_number": c.page_number, "section_heading": c.section_heading, "passage_text": c.passage_text, "relevance_score": c.relevance_score}
+                for c in prompt.source_citations
+            ]
+
+            if body.variants > 1:
+                variant_results = image_generator.generate_variants(
+                    prompt, session_id=session_id, visual_type="coverage", num_variants=body.variants
+                )
+                variants_payload = []
+                for vr in variant_results:
+                    gi = vr["image"]
+                    v_item = {
+                        "image_id": gi.image_id,
+                        "image_url": f"/api/v1/export/image/{gi.image_id}",
+                        "width": gi.width,
+                        "height": gi.height,
+                        "variant_id": vr["variant_id"],
+                        "variant_label": vr["variant_label"],
+                        "citations": citations_payload,
+                    }
+                    variants_payload.append(v_item)
+                    session.setdefault("visual_explainers", []).append({
+                        "image_id": gi.image_id,
+                        "type": "coverage",
+                        "variant_id": vr["variant_id"],
+                        "variant_label": vr["variant_label"],
+                        "citations": citations_payload,
+                    })
+                primary = variants_payload[0]
+                res_payload = {**primary, "variants": variants_payload}
+            else:
+                gen_img = image_generator.generate(prompt, session_id=session_id, visual_type="coverage")
+                res_payload = {
+                    "image_id": gen_img.image_id,
+                    "image_url": f"/api/v1/export/image/{gen_img.image_id}",
+                    "width": gen_img.width,
+                    "height": gen_img.height,
+                    "variant_id": "executive_bento",
+                    "variant_label": "Executive Bento",
+                    "citations": citations_payload,
+                }
+                session.setdefault("visual_explainers", []).append({
+                    "image_id": gen_img.image_id,
+                    "type": "coverage",
+                    "variant_id": "executive_bento",
+                    "variant_label": "Executive Bento",
+                    "citations": citations_payload,
+                })
             tasks[task_id] = {"status": "complete", "result": res_payload}
-            session.setdefault("visual_explainers", []).append({
-                "image_id": gen_img.image_id,
-                "type": "coverage",
-                "citations": res_payload["citations"],
-            })
         except Exception as e:
             tasks[task_id] = {"status": "failed", "error": str(e)}
 
@@ -226,25 +258,56 @@ async def generate_claims_visual(request: Request, body: VisualRequest):
             )
             # Generate dynamic diffusion prompt from visual plan
             prompt = prompt_generator.generate_image_prompt(visual_plan)
-            
-            gen_img = image_generator.generate(prompt, session_id=session_id, visual_type="claims")
-            
-            res_payload = {
-                "image_id": gen_img.image_id,
-                "image_url": f"/api/v1/export/image/{gen_img.image_id}",
-                "width": gen_img.width,
-                "height": gen_img.height,
-                "citations": [
-                    {"document_name": c.document_name, "page_number": c.page_number, "section_heading": c.section_heading, "passage_text": c.passage_text, "relevance_score": c.relevance_score}
-                    for c in prompt.source_citations
-                ],
-            }
+            citations_payload = [
+                {"document_name": c.document_name, "page_number": c.page_number, "section_heading": c.section_heading, "passage_text": c.passage_text, "relevance_score": c.relevance_score}
+                for c in prompt.source_citations
+            ]
+
+            if body.variants > 1:
+                variant_results = image_generator.generate_variants(
+                    prompt, session_id=session_id, visual_type="claims", num_variants=body.variants
+                )
+                variants_payload = []
+                for vr in variant_results:
+                    gi = vr["image"]
+                    v_item = {
+                        "image_id": gi.image_id,
+                        "image_url": f"/api/v1/export/image/{gi.image_id}",
+                        "width": gi.width,
+                        "height": gi.height,
+                        "variant_id": vr["variant_id"],
+                        "variant_label": vr["variant_label"],
+                        "citations": citations_payload,
+                    }
+                    variants_payload.append(v_item)
+                    session.setdefault("visual_explainers", []).append({
+                        "image_id": gi.image_id,
+                        "type": "claims",
+                        "variant_id": vr["variant_id"],
+                        "variant_label": vr["variant_label"],
+                        "citations": citations_payload,
+                    })
+                primary = variants_payload[0]
+                res_payload = {**primary, "variants": variants_payload}
+            else:
+                gen_img = image_generator.generate(prompt, session_id=session_id, visual_type="claims")
+                res_payload = {
+                    "image_id": gen_img.image_id,
+                    "image_url": f"/api/v1/export/image/{gen_img.image_id}",
+                    "width": gen_img.width,
+                    "height": gen_img.height,
+                    "variant_id": "executive_bento",
+                    "variant_label": "Executive Bento",
+                    "citations": citations_payload,
+                }
+                session.setdefault("visual_explainers", []).append({
+                    "image_id": gen_img.image_id,
+                    "type": "claims",
+                    "variant_id": "executive_bento",
+                    "variant_label": "Executive Bento",
+                    "citations": citations_payload,
+                })
             tasks[task_id] = {"status": "complete", "result": res_payload}
-            session.setdefault("visual_explainers", []).append({
-                "image_id": gen_img.image_id,
-                "type": "claims",
-                "citations": res_payload["citations"],
-            })
         except Exception as e:
             tasks[task_id] = {"status": "failed", "error": str(e)}
 

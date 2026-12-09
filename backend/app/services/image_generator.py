@@ -3,28 +3,21 @@ image_generator.py
 ------------------
 Dynamic Multilingual Insurance Policy Visual Explainer Engine for PolicyVision AI.
 
-Architecture:
-  Document Understanding -> Policy Extraction -> Multilingual Processing
-  -> Visual Planning Engine -> Dynamic Image Prompt Generator
-  -> AI Diffusion Generation (FLUX.1 / SDXL / OpenRouter / Cloudflare)
-  -> Multilingual Typography & Dynamic Layout Renderer
-  -> VLM Visual Quality Evaluation -> Final 1024x1024 150 DPI Asset.
-
-Zero Hardcoded Content:
-  Eliminates static insurance templates, hardcoded amounts, fixed stage lists,
-  and predefined benefits. All visual layouts, numbers, and clauses are dynamically
-  derived from the uploaded policy document.
+Supports:
+  - Google Gemini Nano Banana (`gemini-nano-banana-2.1` / `gemini-3.1-flash-image-preview` / `gemini-2.5-flash-image`)
+  - Cloudflare Workers AI (`@cf/black-forest-labs/flux-2-dev` / `flux-2-klein-9b` / `lucid-origin`)
+  - Parallel Multi-Variant Generation (Executive Bento, Minimalist Comparison, 3D Isometric Poster)
+  - Multilingual Typography & Dynamic Layout Renderer (Pillow + Noto Sans) for Indic scripts & fallback
 """
 
+import base64
 import concurrent.futures
 import datetime
 import io
 import logging
-import os
-import re
 import uuid
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import httpx
 from PIL import Image, ImageDraw
@@ -36,7 +29,6 @@ from app.models import (
     ImagePrompt,
     TextOverlay,
     VisualPlan,
-    VisualStyle,
 )
 from app.services.image_prompt_generator import DynamicImagePromptGenerator
 from app.services.multilingual_renderer import (
@@ -48,140 +40,191 @@ from app.services.vlm_quality_evaluator import VLMQualityEvaluator
 
 logger = logging.getLogger(__name__)
 
+VARIANT_SPECS: List[Tuple[str, str]] = [
+    ("executive_bento", "Executive Bento"),
+    ("minimalist_comparison", "Minimalist Comparison"),
+    ("isometric_poster", "3D Isometric Poster"),
+]
 
-# ---------------------------------------------------------------------------
-# Backend Diffusion Invocation Helpers
-# ---------------------------------------------------------------------------
 
-def _try_cloudflare_flux(prompt: ImagePrompt) -> Optional[Image.Image]:
-    """Calls Cloudflare Workers AI FLUX.1 [schnell] for 3D visual artwork."""
-    account_id = settings.CF_ACCOUNT_ID
-    api_token = settings.CF_API_TOKEN
-    model = settings.CF_IMAGE_MODEL
+def _format_model_badge(model_id: Optional[str]) -> str:
+    """Formats a model ID into a clean badge label."""
+    if not model_id:
+        return "AI DIFFUSION • 1024²"
+    short = model_id.rsplit("/", 1)[-1].replace("-", " ").upper()
+    return f"AI {short[:20]} • 1024²"
 
-    if not (account_id and api_token):
-        return None
 
+def _resolve_prompt_text(
+    prompt: ImagePrompt,
+    full_infographic: bool,
+    variant_style: str,
+) -> Tuple[str, str]:
     diffusion_text = prompt.prompt_text
-    if prompt.visual_plan and prompt.visual_plan.hero_artwork_prompt:
-        pos, _ = DynamicImagePromptGenerator()._compile_diffusion_prompts(prompt.visual_plan)
-        diffusion_text = pos
+    negative_text = prompt.negative_prompt or ""
+    if prompt.visual_plan:
+        prompt_gen = DynamicImagePromptGenerator()
+        if full_infographic:
+            diffusion_text, negative_text = prompt_gen.compile_full_infographic_prompt(
+                prompt.visual_plan, variant_style=variant_style
+            )
+        elif prompt.visual_plan.hero_artwork_prompt:
+            diffusion_text, negative_text = prompt_gen._compile_diffusion_prompts(prompt.visual_plan)
+    return diffusion_text, negative_text
 
+
+def _try_gemini_nano_banana(
+    prompt: ImagePrompt,
+    full_infographic: bool = False,
+    variant_style: str = "executive_bento",
+) -> Tuple[Optional[Image.Image], Optional[str]]:
+    """Calls Google Gemini Nano Banana native image generation API."""
+    api_key = settings.GEMINI_API_KEY
+    if not api_key:
+        return None, None
+
+    diffusion_text, _ = _resolve_prompt_text(prompt, full_infographic, variant_style)
+    candidates = [settings.GEMINI_IMAGE_MODEL] + list(settings.GEMINI_IMAGE_FALLBACK_MODELS)
+    seen = set()
+    models = [m for m in candidates if m and not (m in seen or seen.add(m))]
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        payload = {
+            "contents": [{"parts": [{"text": diffusion_text}]}],
+            "generationConfig": {
+                "responseModalities": ["IMAGE"],
+                "imageConfig": {
+                    "aspectRatio": "1:1",
+                    "imageSize": "1K",
+                },
+            },
+        }
+        try:
+            resp = httpx.post(
+                url,
+                params={"key": api_key},
+                headers={"Content-Type": "application/json"},
+                json=payload,
+                timeout=60.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                for cand in data.get("candidates", []):
+                    for part in cand.get("content", {}).get("parts", []):
+                        inline = part.get("inlineData") or part.get("inline_data")
+                        if inline and inline.get("data"):
+                            img_bytes = base64.b64decode(inline["data"])
+                            return Image.open(io.BytesIO(img_bytes)), model
+            else:
+                logger.warning(
+                    "Gemini Nano Banana model %s returned HTTP %d: %s",
+                    model,
+                    resp.status_code,
+                    resp.text[:160],
+                )
+        except Exception as e:
+            logger.warning("Gemini Nano Banana (%s) request failed: %s", model, str(e))
+
+    return None, None
+
+
+def _call_cloudflare_image_model(
+    account_id: str,
+    api_token: str,
+    model: str,
+    prompt_text: str,
+    negative_prompt: str = "",
+    width: int = 1024,
+    height: int = 1024,
+) -> Optional[Image.Image]:
+    """Invokes a single Cloudflare Workers AI text-to-image model using its required schema."""
     url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
     headers = {"Authorization": f"Bearer {api_token}"}
-    payload = {
-        "prompt": diffusion_text,
-    }
 
     try:
-        resp = httpx.post(url, headers=headers, json=payload, timeout=40.0)
+        if "flux-2" in model.lower():
+            files = {
+                "prompt": (None, prompt_text),
+                "width": (None, str(width)),
+                "height": (None, str(height)),
+            }
+            if "dev" in model.lower():
+                files["steps"] = (None, "20")
+            resp = httpx.post(url, headers=headers, files=files, timeout=65.0)
+        else:
+            payload: dict = {"prompt": prompt_text}
+            if "leonardo" in model.lower():
+                payload["width"] = width
+                payload["height"] = height
+                if negative_prompt and "phoenix" in model.lower():
+                    payload["negative_prompt"] = negative_prompt
+            resp = httpx.post(url, headers=headers, json=payload, timeout=45.0)
+
         if resp.status_code == 200:
             content_type = resp.headers.get("content-type", "")
             if "image" in content_type:
                 return Image.open(io.BytesIO(resp.content))
-            else:
-                data = resp.json()
-                if "result" in data and "image" in data["result"]:
-                    import base64
-                    img_bytes = base64.b64decode(data["result"]["image"])
-                    return Image.open(io.BytesIO(img_bytes))
-        else:
-            logger.warning("Cloudflare Workers AI FLUX returned HTTP %d: %s", resp.status_code, resp.text[:120])
-    except Exception as e:
-        logger.warning("Cloudflare FLUX API request failed: %s", str(e))
-    return None
-
-
-def _try_openrouter_flux(prompt: ImagePrompt) -> Optional[Image.Image]:
-    """Calls OpenRouter FLUX.2-flex:free endpoint."""
-    api_key = settings.OPENROUTER_API_KEY
-    model = settings.OPENROUTER_IMAGE_MODEL
-
-    if not api_key:
-        return None
-
-    diffusion_text = prompt.prompt_text
-    if prompt.visual_plan and prompt.visual_plan.hero_artwork_prompt:
-        pos, _ = DynamicImagePromptGenerator()._compile_diffusion_prompts(prompt.visual_plan)
-        diffusion_text = pos
-
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "HTTP-Referer": "https://policyvision.ai",
-        "X-Title": "PolicyVision AI",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": model,
-        "prompt": diffusion_text,
-        "aspect_ratio": "1:1",
-    }
-
-    try:
-        resp = httpx.post("https://openrouter.ai/api/v1/images/generations", headers=headers, json=payload, timeout=45.0)
-        if resp.status_code == 200:
             data = resp.json()
-            if "data" in data and len(data["data"]) > 0:
-                first = data["data"][0]
-                if "b64_json" in first:
-                    import base64
-                    return Image.open(io.BytesIO(base64.b64decode(first["b64_json"])))
-                elif "url" in first:
-                    img_resp = httpx.get(first["url"], timeout=30.0)
-                    if img_resp.status_code == 200:
-                        return Image.open(io.BytesIO(img_resp.content))
+            b64 = data.get("result", {}).get("image")
+            if b64:
+                return Image.open(io.BytesIO(base64.b64decode(b64)))
         else:
-            logger.warning("OpenRouter FLUX returned HTTP %d: %s", resp.status_code, resp.text[:120])
-    except Exception as e:
-        logger.warning("OpenRouter FLUX request failed: %s", str(e))
-    return None
-
-
-def _try_diffusers(prompt: ImagePrompt, backend: str, width: int, height: int) -> Optional[Image.Image]:
-    """Attempt local diffusers generation if GPU / torch is available."""
-    try:
-        import torch
-        from diffusers import AutoPipelineForText2Image
-    except ImportError:
-        return None
-
-    try:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-
-        if backend == "sdxl_turbo":
-            pipe = AutoPipelineForText2Image.from_pretrained(
-                "stabilityai/sdxl-turbo",
-                torch_dtype=dtype,
-                variant="fp16" if torch.cuda.is_available() else None,
-            ).to(device)
-            result = pipe(
-                prompt=prompt.prompt_text,
-                num_inference_steps=1 if device == "cpu" else 4,
-                guidance_scale=0.0,
-                width=width,
-                height=height,
+            logger.warning(
+                "Cloudflare Workers AI model %s returned HTTP %d: %s",
+                model,
+                resp.status_code,
+                resp.text[:150],
             )
-            return result.images[0]
     except Exception as e:
-        logger.warning("Local diffusers failed: %s", str(e))
+        logger.warning("Cloudflare image model %s request failed: %s", model, str(e))
     return None
 
 
-# ---------------------------------------------------------------------------
-# ImageGenerator Service
-# ---------------------------------------------------------------------------
+def _try_cloudflare_models(
+    prompt: ImagePrompt,
+    width: int = 1024,
+    height: int = 1024,
+    full_infographic: bool = False,
+    variant_style: str = "executive_bento",
+    prefer_fast: bool = False,
+) -> Tuple[Optional[Image.Image], Optional[str]]:
+    """Attempts Cloudflare Workers AI image generation across configured primary & fallback models."""
+    account_id = settings.CF_ACCOUNT_ID
+    api_token = settings.CF_API_TOKEN
+    if not (account_id and api_token):
+        return None, None
+
+    diffusion_text, negative_text = _resolve_prompt_text(prompt, full_infographic, variant_style)
+
+    if prefer_fast:
+        candidates = ["@cf/black-forest-labs/flux-2-klein-9b", settings.CF_IMAGE_MODEL] + list(settings.CF_IMAGE_FALLBACK_MODELS)
+    else:
+        candidates = [settings.CF_IMAGE_MODEL] + list(settings.CF_IMAGE_FALLBACK_MODELS)
+
+    seen = set()
+    models = [m for m in candidates if m and not (m in seen or seen.add(m))]
+
+    for model in models:
+        img = _call_cloudflare_image_model(
+            account_id=account_id,
+            api_token=api_token,
+            model=model,
+            prompt_text=diffusion_text,
+            negative_prompt=negative_text,
+            width=width,
+            height=height,
+        )
+        if img is not None:
+            return img, model
+
+    return None, None
+
 
 class ImageGenerator:
     """
-    Generates 1024×1024 PNG Visual Explainers with strict timeout and VLM quality evaluation.
-
-    Pipeline:
-    1. Visual Planning: Analyzes policy document passages to formulate dynamic plan.
-    2. Prompt Synthesis: Generates cinematography brief for 3D AI diffusion.
-    3. AI Generation: Obtains 3D artwork from FLUX.1 / SDXL / OpenRouter.
-    4. Multilingual Typography: Composites accurate numbers, headings & cards into 150 DPI canvas.
-    5. VLM Quality Gate: Verifies visual richness, legibility, and grounding.
+    Generates 1024×1024 PNG Visual Explainers (single or multi-variant)
+    using Gemini Nano Banana and/or Cloudflare FLUX.2 with Pillow fallback.
     """
 
     def __init__(
@@ -209,13 +252,9 @@ class ImageGenerator:
         return True
 
     def evaluate_visual_quality(self, image: GeneratedImage) -> dict:
-        """
-        Public API for visual quality evaluation.
-        Delegates to the advanced VLMQualityEvaluator.
-        """
+        """Public API for visual quality evaluation."""
         plan = image.prompt.visual_plan
         if not plan:
-            # Construct a basic plan from prompt metadata for evaluation
             plan = VisualPlan(
                 title=image.prompt.prompt_text[:40],
                 subtitle="Policy Visual Explainer",
@@ -284,10 +323,10 @@ class ImageGenerator:
         visual_type: str = "coverage",
         width: int = 1024,
         height: int = 1024,
+        variant_style: str = "executive_bento",
+        prefer_fast: bool = False,
     ) -> GeneratedImage:
-        """
-        Entry point. Runs generation inside a ThreadPoolExecutor with timeout.
-        """
+        """Entry point for single-variant generation."""
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(
                 self._generate_worker,
@@ -296,6 +335,8 @@ class ImageGenerator:
                 visual_type,
                 width,
                 height,
+                variant_style,
+                prefer_fast,
             )
             try:
                 return future.result(timeout=self.timeout_seconds)
@@ -313,6 +354,55 @@ class ImageGenerator:
                     message=f"Visual generation failed: {exc}",
                 )
 
+    def generate_variants(
+        self,
+        prompt: ImagePrompt,
+        session_id: str,
+        visual_type: str = "coverage",
+        num_variants: int = 3,
+        width: int = 1024,
+        height: int = 1024,
+    ) -> List[Dict]:
+        """Generates 2–3 structural variants in parallel and returns metadata + GeneratedImage."""
+        count = max(1, min(3, num_variants))
+        chosen_specs = VARIANT_SPECS[:count]
+
+        def _run_variant(idx: int, style_key: str, label: str) -> Dict:
+            # Mix FLUX.2 [dev] (idx=0) and FLUX.2 [klein] 9B (idx>0) when using Cloudflare
+            gen_img = self._generate_worker(
+                prompt=prompt,
+                session_id=session_id,
+                visual_type=visual_type,
+                width=width,
+                height=height,
+                variant_style=style_key,
+                prefer_fast=(idx > 0),
+            )
+            return {
+                "variant_id": style_key,
+                "variant_label": label,
+                "image": gen_img,
+            }
+
+        results: List[Dict] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=count) as executor:
+            futures = [
+                executor.submit(_run_variant, idx, sk, lbl)
+                for idx, (sk, lbl) in enumerate(chosen_specs)
+            ]
+            for fut in futures:
+                try:
+                    results.append(fut.result(timeout=self.timeout_seconds))
+                except Exception as e:
+                    logger.warning("Variant generation failed: %s", str(e))
+
+        if not results:
+            raise ImageGenerationError(
+                code="IMAGE_GENERATION_FAILED",
+                message="All visual variants failed to generate.",
+            )
+        return results
+
     def _generate_worker(
         self,
         prompt: ImagePrompt,
@@ -320,6 +410,8 @@ class ImageGenerator:
         visual_type: str,
         width: int,
         height: int,
+        variant_style: str = "executive_bento",
+        prefer_fast: bool = False,
     ) -> GeneratedImage:
         image_id = str(uuid.uuid4())
         timestamp = datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -327,7 +419,6 @@ class ImageGenerator:
         # 1. Resolve or formulate VisualPlan
         plan = prompt.visual_plan
         if not plan:
-            # Reconstruct dynamic plan from structured data or citations
             plan = self.planning_engine._synthesize_grounded_plan(
                 passages=[],
                 fields=None,
@@ -338,7 +429,6 @@ class ImageGenerator:
                 document_filename=None,
                 citations=prompt.source_citations,
             )
-            # Override title & subtitle if provided in structured_data
             s_data = prompt.structured_data or {}
             if s_data.get("custom_title") or s_data.get("title"):
                 plan.title = s_data.get("custom_title") or s_data.get("title")
@@ -352,44 +442,51 @@ class ImageGenerator:
                 }
             prompt.visual_plan = plan
 
-        # 2. Diffusion 3D Artwork Generation
-        flux_hero: Optional[Image.Image] = None
-        backend_used = "canvas"
+        # 2. Diffusion / Multimodal Generation (Gemini Nano Banana primary -> Cloudflare FLUX.2 fallback)
+        ai_img: Optional[Image.Image] = None
+        model_used: Optional[str] = None
+        use_full_ai_canvas = self.backend != "canvas" and prompt.language == "en"
 
-        if self.backend in ("cloudflare", "cf", "flux_cloudflare") or (
-            self.backend == "flux" and settings.CF_ACCOUNT_ID and settings.CF_API_TOKEN
-        ):
-            flux_hero = _try_cloudflare_flux(prompt)
-            if flux_hero:
-                backend_used = "cloudflare_flux_1_schnell"
+        if self.backend != "canvas":
+            if settings.GEMINI_API_KEY and self.backend in ("gemini", "auto", "cloudflare"):
+                ai_img, model_used = _try_gemini_nano_banana(
+                    prompt,
+                    full_infographic=use_full_ai_canvas,
+                    variant_style=variant_style,
+                )
+            if ai_img is None:
+                ai_img, model_used = _try_cloudflare_models(
+                    prompt,
+                    width=width,
+                    height=height,
+                    full_infographic=use_full_ai_canvas,
+                    variant_style=variant_style,
+                    prefer_fast=prefer_fast,
+                )
 
-        if flux_hero is None and (
-            self.backend in ("openrouter", "flux_openrouter")
-            or (self.backend == "flux" and settings.OPENROUTER_API_KEY)
-        ):
-            flux_hero = _try_openrouter_flux(prompt)
-            if flux_hero:
-                backend_used = "openrouter_flux_2_flex"
-
-        if flux_hero is None and self.backend in ("sdxl_turbo", "flux"):
-            flux_hero = _try_diffusers(prompt, self.backend, width, height)
-            if flux_hero:
-                backend_used = self.backend
-
+        model_label = _format_model_badge(model_used)
         logger.info(
-            "Visual generation for session %s using artwork backend: %s (diffusion success=%s)",
+            "Visual generation for session %s (%s) using model: %s (full_ai=%s, success=%s)",
             session_id,
-            backend_used,
-            flux_hero is not None,
+            variant_style,
+            model_used or "canvas_vector_fallback",
+            use_full_ai_canvas,
+            ai_img is not None,
         )
 
-        # 3. Multilingual Typography and Dynamic Layout Rendering
-        pil_img = self.multilingual_renderer.render_visual(
-            plan=plan,
-            width=width,
-            height=height,
-            flux_artwork=flux_hero,
-        )
+        # 3. Direct Full-Canvas AI Output (English) or Multilingual Pillow Compositing
+        if use_full_ai_canvas and ai_img is not None:
+            pil_img = ai_img.convert("RGB")
+            if pil_img.size != (width, height):
+                pil_img = pil_img.resize((width, height), Image.Resampling.LANCZOS)
+        else:
+            pil_img = self.multilingual_renderer.render_visual(
+                plan=plan,
+                width=width,
+                height=height,
+                flux_artwork=ai_img,
+                model_label=model_label,
+            )
 
         # 4. Encode to PNG bytes with 150 DPI metadata
         buf = io.BytesIO()
@@ -410,35 +507,24 @@ class ImageGenerator:
         # 5. Validate Resolution (>= 1024x1024)
         self.validate_resolution(gen_img)
 
-        # 6. VLM Quality Evaluation Gate & Bounded Self-Correction
-        max_attempts = 2
-        for attempt in range(max_attempts):
-            quality_eval = self.quality_evaluator.evaluate(gen_img.image_bytes, plan)
-            logger.info(
-                "Attempt %d/%d Quality Score: %.2f (model: %s, critique: %s)",
-                attempt + 1,
-                max_attempts,
-                quality_eval.quality_score,
-                quality_eval.model_used,
-                quality_eval.critique,
-            )
-
-            if quality_eval.passed or attempt == max_attempts - 1:
-                break
-
-            # If failed and attempts remain: perform correction adjustments
-            logger.info("Applying self-correction instructions: %s", quality_eval.correction_instructions)
-            # Re-render with high-contrast palette
-            plan.color_palette["primary"] = "#0F172A"
-            pil_img = self.multilingual_renderer.render_visual(
-                plan=plan,
-                width=width,
-                height=height,
-                flux_artwork=flux_hero,
-            )
-            buf = io.BytesIO()
-            pil_img.save(buf, format="PNG", dpi=(150, 150))
-            gen_img.image_bytes = buf.getvalue()
+        # 6. VLM Quality Evaluation Gate & Bounded Self-Correction (skip re-render for full AI canvas)
+        if not (use_full_ai_canvas and ai_img is not None):
+            max_attempts = 2
+            for attempt in range(max_attempts):
+                quality_eval = self.quality_evaluator.evaluate(gen_img.image_bytes, plan)
+                if quality_eval.passed or attempt == max_attempts - 1:
+                    break
+                plan.color_palette["primary"] = "#0F172A"
+                pil_img = self.multilingual_renderer.render_visual(
+                    plan=plan,
+                    width=width,
+                    height=height,
+                    flux_artwork=ai_img,
+                    model_label=model_label,
+                )
+                buf = io.BytesIO()
+                pil_img.save(buf, format="PNG", dpi=(150, 150))
+                gen_img.image_bytes = buf.getvalue()
 
         # 7. Write to Session Cache
         session_cache = self.cache_dir / "sessions" / session_id

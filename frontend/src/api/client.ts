@@ -196,19 +196,19 @@ class APIClient {
       });
     },
 
-    coverageVisual: async (style: VisualStyle = 'professional_infographic', language: string = 'en') => {
+    coverageVisual: async (style: VisualStyle = 'professional_infographic', language: string = 'en', variants: number = 1) => {
       return this.request<{ task_id: string; status: string }>('/generate/coverage-visual', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ style, language }),
+        body: JSON.stringify({ style, language, variants }),
       });
     },
 
-    claimsVisual: async (style: VisualStyle = 'flowchart_diagram', language: string = 'en') => {
+    claimsVisual: async (style: VisualStyle = 'flowchart_diagram', language: string = 'en', variants: number = 1) => {
       return this.request<{ task_id: string; status: string }>('/generate/claims-visual', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ style, language }),
+        body: JSON.stringify({ style, language, variants }),
       });
     },
 
@@ -235,6 +235,7 @@ class APIClient {
         citations: SourceCitation[];
         visual_task_id: string | null;
         no_content_message: boolean;
+        follow_up_questions?: string[];
       }>('/qa/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

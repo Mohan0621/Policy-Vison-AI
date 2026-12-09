@@ -157,6 +157,7 @@ class QAAnswer:
     is_visual_needed: bool
     citations: List[SourceCitation]
     visual_rationale: Optional[str] = None
+    follow_up_questions: List[str] = field(default_factory=list)
 
 @dataclass
 class ClaimStep:

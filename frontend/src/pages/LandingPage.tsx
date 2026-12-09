@@ -6,6 +6,7 @@ import {
 import { SerkoHeroGlobe } from '../components/SerkoHeroGlobe';
 import { PolicyDiffSlider } from '../components/PolicyDiffSlider';
 import { ClaimsTimelineStepper } from '../components/ClaimsTimelineStepper';
+import { BrandLogoMark, BrandWordmark } from '../components/BrandLogo';
 
 interface LandingPageProps {
   onEnterStudio: () => void;
@@ -386,8 +387,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {/* Top minimal header */}
               <div className="flex items-center justify-between pb-2 border-b border-black/[0.06]">
                 <div className="flex items-center gap-2">
-                  <div className="w-6 h-6 rounded bg-[#000000] text-white flex items-center justify-center">
-                    <Shield className="w-3.5 h-3.5 text-white" />
+                  <div className="w-6 h-6 rounded bg-[#000000] text-white flex items-center justify-center shadow-2xs">
+                    <BrandLogoMark size={13} variant="light" />
                   </div>
                   <span className="text-xs font-bold text-[#000000]">
                     PolicyVision Generative Canvas
@@ -865,13 +866,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-4 gap-10">
             {/* Left Brand Col */}
             <div className="md:col-span-2 space-y-4">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#000000] text-white flex items-center justify-center font-bold text-xs">
-                  <Shield className="w-4 h-4 text-white fill-white" />
+              <div className="flex items-center gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-[#000000] text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                  <BrandLogoMark size={16} variant="light" />
                 </div>
-                <span className="text-base font-bold text-[#000000] tracking-tight">
-                  PolicyVision<span className="text-[#1B98F2]">.ai</span>
-                </span>
+                <BrandWordmark size="lg" />
               </div>
 
               <p className="text-xl sm:text-2xl font-normal text-[#000000] leading-snug">

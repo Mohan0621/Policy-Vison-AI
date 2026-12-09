@@ -66,7 +66,7 @@ class DynamicImagePromptGenerator:
 
     def _compile_diffusion_prompts(self, plan: VisualPlan) -> Tuple[str, str]:
         """
-        Synthesizes high-end photographic / 3D prompt for diffusion backends.
+        Synthesizes high-end 3D editorial studio prompt optimized for FLUX.2 [dev].
         """
         base_subject = plan.hero_artwork_prompt or "3D isometric insurance protection shield"
         palette = plan.color_palette or {}
@@ -74,20 +74,90 @@ class DynamicImagePromptGenerator:
         accent_color = palette.get("accent", "#10B981")
 
         positive = (
-            f"Commercial 3D editorial artwork of {base_subject}. "
-            f"Art Direction: {plan.art_direction}. "
-            f"Composition: Centered isometric perspective, clean square framing, ample negative space. "
-            f"Materials: Translucent frosted glassmorphism, beveled metallic accents in {primary_color}, "
-            f"vibrant luminescent core in {accent_color}, satin finish. "
-            f"Lighting: Volumetric diffused studio softbox lighting, gentle rim light, subtle ambient occlusion. "
-            f"Rendering: Octane Render style, ray-traced reflections, hyper-detailed, photorealistic, 8k resolution, "
-            f"clean white background, award-winning visual craft, zero text."
+            f"Commercial 3D editorial artwork and studio product render of {base_subject}. "
+            f"Art direction: {plan.art_direction}. "
+            f"Object-focused isometric 3D icon diorama, centered hero composition with generous breathing room. "
+            f"Materials: sculpted frosted glassmorphism, satin anodized {primary_color} metallic trim, "
+            f"soft luminescent {accent_color} inner core, smooth ceramic-matte surfaces. "
+            f"Lighting: soft diffused overhead softbox key light, gentle cool sky rim light, "
+            f"physically accurate ambient occlusion on a clean pale ice-blue to white studio gradient backdrop. "
+            f"Ultra-sharp architectural 3D craft, no people, no faces, zero text, no letters, no numbers, no watermarks."
         )
 
         negative = (
             "blurry, noisy, low resolution, pixelated, distorted geometry, amateur render, "
-            "cluttered background, dark muddy shadows, flat cartoon, misspelled floating text, "
-            "watermarks, signatures, ugly artifacts, human deformities"
+            "people, human faces, portraits, stock photo, cluttered background, dark muddy shadows, "
+            "flat cartoon, text, letters, numbers, misspelled floating text, watermarks, signatures"
         )
 
+        return positive, negative
+
+    def compile_full_infographic_prompt(
+        self,
+        plan: VisualPlan,
+        variant_style: str = "executive_bento",
+    ) -> Tuple[str, str]:
+        """
+        Compiles a rich, full-canvas 1024x1024 editorial infographic or
+        dual-path flowchart prompt directly from the grounded VisualPlan (for English),
+        tailored to the requested structural variant:
+          - 'executive_bento'
+          - 'minimalist_comparison'
+          - 'isometric_poster'
+        """
+        title = (plan.title or "Insurance Policy Explainer").replace('"', "'")
+        hero_val = (plan.hero_metric or {}).get("value", "100% Covered")
+        hero_lbl = (plan.hero_metric or {}).get("label", "PRIMARY COVERAGE")
+
+        style_directives = {
+            "executive_bento": (
+                "Layout: Dark navy header banner with subtle horizon accent, centered 3D frosted-glass hero object, "
+                "and 3 sleek white rounded bento cards below on a pale ice-blue studio background (#F4F7FB), Apple & Stripe aesthetic."
+            ),
+            "minimalist_comparison": (
+                "Layout: Clean Swiss editorial minimalist grid on pure white (#FFFFFF), bold typographic hierarchy, "
+                "structured split comparison panels with thin hairline borders and soft emerald (#10B981) & royal blue (#2563EB) pills."
+            ),
+            "isometric_poster": (
+                "Layout: Full-bleed 3D isometric architectural diorama centerpiece with soft studio rim lighting, "
+                "floating translucent glassmorphism metric callout cards, and clean bottom summary strip."
+            ),
+        }
+        layout_desc = style_directives.get(variant_style, style_directives["executive_bento"])
+
+        if plan.visual_type == "claims" or plan.composition_style == "split_comparison":
+            steps = plan.process_steps or []
+            step_lines = "; ".join(
+                f"Step {s.step_number}: {s.title} ({s.time_sla or s.path_label or 'Verified'})"
+                for s in steps[:4]
+            ) or "Step 1: Hospital Intimation (24h); Step 2: TPA Document Check; Step 3: Cashless Approval vs Reimbursement; Step 4: NEFT Settlement"
+            positive = (
+                f"Clean modern editorial infographic flowchart poster titled '{title}'. "
+                f"{layout_desc} "
+                f"Structured dual-path workflow diagram showing Path A green card 'CASHLESS ADMISSION (0 OUT-OF-POCKET)' "
+                f"and Path B indigo card 'REIMBURSEMENT CLAIM (15-30 DAYS)', connected by clean rounded arrows and numbered stage nodes ({step_lines}). "
+                f"Soft drop shadows, generous whitespace, ultra-sharp legible typography, 4k graphic design."
+            )
+        else:
+            cards = []
+            for idx, s in enumerate(plan.sections[:3], 1):
+                metric = (s.amount_or_metric or s.heading or "").replace('"', "'")
+                heading = (s.heading or f"Benefit {idx}").replace('"', "'")
+                cards.append(f"Card {idx}: '{heading}' highlighting '{metric}'")
+            cards_str = "; ".join(cards) if cards else "Card 1: 'Inpatient Care' highlighting '100% Covered'; Card 2: 'Cashless Network'; Card 3: 'Zero Copay'"
+
+            base_subject = plan.hero_artwork_prompt or "3D frosted glass insurance protection shield with glowing emerald cross"
+            positive = (
+                f"Clean modern editorial infographic poster titled '{title}'. "
+                f"Top header reading '{title.upper()[:42]}'. "
+                f"{layout_desc} "
+                f"Centerpiece 3D hero render of {base_subject} with a crisp badge reading '{hero_val} {hero_lbl[:18]}'. "
+                f"Three structured feature cards with minimalist line icons: {cards_str}. "
+                f"Balanced composition, crisp legible typography, 4k editorial graphic design."
+            )
+
+        negative = (
+            "blurry, noisy, low resolution, pixelated, distorted geometry, amateur layout, "
+            "people, human faces, stock photo, cluttered text, misspelled gibberish, watermarks, signatures"
+        )
         return positive, negative

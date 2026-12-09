@@ -67,6 +67,7 @@ class QAEngine:
                 "citations": [],
                 "visual_task_id": None,
                 "no_content_message": True,
+                "follow_up_questions": [],
             }
 
         # Convert session history to QAMessage objects
@@ -168,5 +169,6 @@ class QAEngine:
             "citations": citation_dicts,
             "visual_task_id": visual_task_id,
             "no_content_message": False,
+            "follow_up_questions": qa_answer.follow_up_questions,
         }
 

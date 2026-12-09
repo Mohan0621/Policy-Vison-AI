@@ -1,9 +1,10 @@
 import React from 'react';
 import {
-  Shield, ArrowLeft, LogOut, RefreshCw, Sparkles,
+  ArrowLeft, LogOut, RefreshCw, Sparkles,
   Layers, MessageSquare, Download, Check, Search
 } from 'lucide-react';
 import { UserProfile } from '../api/client';
+import { BrandLogoMark, BrandWordmark } from './BrandLogo';
 
 interface WorkspaceHeaderProps {
   activeTab: 'upload' | 'viewer' | 'qa' | 'export';
@@ -42,12 +43,10 @@ export const WorkspaceHeader: React.FC<WorkspaceHeaderProps> = ({
             onClick={onBackToWebsite}
             className="flex items-center space-x-2 cursor-pointer group"
           >
-            <div className="w-7 h-7 rounded-lg bg-[#000000] text-white flex items-center justify-center font-bold text-xs group-hover:scale-105 transition-transform shadow-xs">
-              <Shield className="w-3.5 h-3.5 text-white fill-white" />
+            <div className="w-7 h-7 rounded-lg bg-[#000000] text-white flex items-center justify-center group-hover:scale-105 transition-transform shadow-xs">
+              <BrandLogoMark size={14} variant="light" />
             </div>
-            <span className="text-sm font-bold text-[#000000] tracking-tight hidden sm:inline">
-              PolicyVision<span className="text-[#1B98F2]">.ai</span>
-            </span>
+            <BrandWordmark size="sm" className="hidden sm:inline-flex" />
           </div>
 
           <button

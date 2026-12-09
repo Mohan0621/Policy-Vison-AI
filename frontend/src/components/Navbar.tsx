@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { ArrowRight, LogOut } from 'lucide-react';
 import { UserProfile } from '../api/client';
+import { BrandLogoMark, BrandWordmark } from './BrandLogo';
 
 export type PublicPage = 'home' | 'platform' | 'for_teams' | 'about';
 
@@ -73,17 +74,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             ))}
           </nav>
 
-          {/* Center: Brand Capsule Pill (IncidentIQ / Serko signature wordmark) */}
+          {/* Center: Brand Capsule Pill (AgentOps / Serko signature brandmark & wordmark) */}
           <div
             onClick={() => {
               onNavigatePage('home');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
-            className="flex items-center space-x-2 bg-white/95 px-4 py-1.5 rounded-full border border-black/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.04)] hover:border-black/[0.14] hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)] transition-all cursor-pointer group"
+            className="flex items-center space-x-2 bg-white/95 px-4 py-1.5 rounded-full border border-black/[0.08] shadow-[0_2px_8px_rgba(0,0,0,0.04)] hover:border-black/[0.14] hover:shadow-[0_4px_12px_rgba(0,0,0,0.08)] hover:-translate-y-0.5 transition-all cursor-pointer group select-none"
           >
-            <span className="text-xs sm:text-sm font-bold text-[#000000] tracking-tight">
-              PolicyVision<span className="text-[#1B98F2]">.ai</span>
-            </span>
+            <BrandLogoMark size={15} variant="dark" className="group-hover:scale-105 transition-transform" />
+            <BrandWordmark size="sm" />
           </div>
 
           {/* Right: Actions */}
